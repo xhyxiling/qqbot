@@ -12,6 +12,7 @@ import type { Logger } from '../types.ts';
 import type { GatewayTransport } from '../gateway/transport.ts';
 import { buildMiddlewares } from '../gateway/middleware-setup.ts';
 import { handleInbound } from '../transport/inbound.ts';
+import { handlePokeNudge } from '../transport/ambient.ts';
 import type { ArchiveRuntime } from '../gateway/archive-runtime.ts';
 import { OneBotClient } from './client.ts';
 import { OneBotBot } from './sender.ts';
@@ -168,6 +169,15 @@ export function createOneBotTransport(deps: OneBotTransportDeps): GatewayTranspo
       } catch (err) {
         logger.debug(`im-qqbot: send_poke 失败 ${key}: ${err instanceof Error ? err.message : String(err)}`);
       }
+    }
+
+    // 反过来：先发了消息、再戳一下 → 回头补回他上一条（没回过的话）
+    if (groupId !== '') {
+      handlePokeNudge(manager, config, logger, {
+        peerId: groupId,
+        senderId: userId,
+        channel: 'onebot',
+      });
     }
   }
 

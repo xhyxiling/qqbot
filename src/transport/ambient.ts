@@ -66,6 +66,8 @@ interface ProactiveBatchItem {
   senderName?: string;
   content: string;
   at: number;
+  /** 这条消息 @ 了别人或引用了别人：戳一戳补回时不要碰它 */
+  addressedElsewhere?: boolean;
 }
 
 /** 每个群一份旁听状态：冷却、配额、正在等待的批次、最近上下文 */
@@ -77,6 +79,8 @@ interface ProactiveRuntime {
   lastDirectedAt?: number;
   /** 最近一次和机器人直接对话的人与时间（@ / 引用机器人后正常回复过） */
   lastDirect?: { senderId: string; senderName?: string; at: number };
+  /** 上次因戳一戳而回头补回的那条消息时间，连续戳不重复补回 */
+  lastPokeNudgedAt?: number;
   pending?: {
     timer: ReturnType<typeof setTimeout>;
     messages: ProactiveBatchItem[];
@@ -252,14 +256,20 @@ function considerProactive(args: {
   if (runtime.recent.length > 12) runtime.recent.shift();
 
   // @ 了别人：不插嘴
-  if (Array.isArray(msg.mentions) && msg.mentions.length > 0) return;
+  if (Array.isArray(msg.mentions) && msg.mentions.length > 0) {
+    item.addressedElsewhere = true;
+    return;
+  }
   const selfId = config.onebot?.selfId?.trim() ?? '';
   if (selfId !== '' && msg.senderId === selfId) return;
   // 引用了机器人 = 明确在跟机器人说话；引用别人则不插嘴
   const quotedSelf = state.quote?.entry?.senderId !== undefined
     && selfId !== ''
     && state.quote.entry.senderId === selfId;
-  if (state.quote?.entry?.senderId !== undefined && !quotedSelf) return;
+  if (state.quote?.entry?.senderId !== undefined && !quotedSelf) {
+    item.addressedElsewhere = true;
+    return;
+  }
 
   const lastDirect = runtime.lastDirect;
   const isRecentPartner = lastDirect !== undefined
@@ -456,6 +466,55 @@ export function noteProactiveActivity(
   }
 }
 
+/**
+ * 戳一戳的另一种情况：对方先发了消息，再戳你（催你回上一条）。
+ *
+ * 找到他最近几分钟内最后一条（未 @ 的）消息；如果机器人还没回过，就直接补回那一条，
+ * 而不是傻等下一条消息。连续戳同一条只补一次。
+ */
+export function handlePokeNudge(
+  manager: SessionManager,
+  config: ImQQBotConfig,
+  logger: Logger,
+  poke: { peerId: string; senderId: string; channel?: ReplyTarget['channel'] },
+): void {
+  const cfg = resolveProactiveConfig(config);
+  if (cfg?.enabled !== true) return;
+  const channel = poke.channel ?? 'onebot';
+  if (!cfg.channels.includes(channel)) return;
+
+  const runtime = proactiveRuntime(manager, `${channel}:${poke.peerId}`);
+  const now = Date.now();
+  const item = [...runtime.recent]
+    .reverse()
+    .find((entry) => entry.senderId === poke.senderId
+      && entry.addressedElsewhere !== true
+      && now - entry.at <= DIRECT_FOLLOWUP_WINDOW_MS);
+  if (item === undefined) {
+    logger.debug(`poke nudge: no recent message group=${poke.peerId} sender=${poke.senderId}`);
+    return;
+  }
+  if (runtime.lastPokeNudgedAt === item.at) return;
+  // 上一条已经被正常 @ 回复过：不再补
+  if (runtime.lastDirect !== undefined
+    && runtime.lastDirect.senderId === poke.senderId
+    && runtime.lastDirect.at >= item.at) {
+    return;
+  }
+
+  runtime.lastPokeNudgedAt = item.at;
+  if (runtime.pending !== undefined) {
+    clearTimeout(runtime.pending.timer);
+    runtime.pending = undefined;
+  }
+  const recent = [...runtime.recent];
+  const replyTarget: ReplyTarget = { scope: 'group', targetId: poke.peerId, channel };
+  logger.info(`poke nudge: reply to previous message group=${poke.peerId} sender=${item.senderId}`);
+  void runDirectedTurn(manager, config, logger, item, recent, replyTarget, 'poke-nudge').catch((err) => {
+    logger.warn(`poke nudge failed: ${err instanceof Error ? err.message : String(err)}`);
+  });
+}
+
 async function runProactiveTurn(
   manager: SessionManager,
   config: ImQQBotConfig,
@@ -522,7 +581,7 @@ async function runDirectedTurn(
   item: ProactiveBatchItem,
   recent: readonly ProactiveBatchItem[],
   replyTarget: ReplyTarget,
-  via: 'directed' | 'poke' = 'directed',
+  via: 'directed' | 'poke' | 'poke-nudge' = 'directed',
   justTalked = false,
 ): Promise<void> {
   const record = await manager.getOrCreate('group', replyTarget.targetId, item.senderId, replyTarget);
@@ -541,12 +600,16 @@ async function runDirectedTurn(
   // 普通「明显在问你」仍保留沉默选项，避免自作多情。
   const intro = via === 'poke'
     ? `【群里有人刚戳了你，紧接着发了这句】${identity}${name}: ${item.content}`
-    : `【群里有人直接跟你说】${identity}${name}: ${item.content}`;
+    : via === 'poke-nudge'
+      ? `【对方刚戳了你一下，他上一条说的是】${identity}${name}: ${item.content}`
+      : `【群里有人直接跟你说】${identity}${name}: ${item.content}`;
   const rule = via === 'poke'
     ? justTalked
       ? '对方刚跟你聊过，又戳了你再发这句，基本是接着说。正常接住，1-2 句；除非明显在跟别人说，否则不要 [SILENT]。'
       : '对方刚戳过你，这句大概率是在找你。正常接住，1-2 句，别长篇、别客服腔；只有明显不是对你说的时候才输出 [SILENT]。'
-    : '这条没有 @ 你，但明显是在问你。正常回答，1-2 句，别长篇、别客服腔。\n不想接就只输出 [SILENT]。';
+    : via === 'poke-nudge'
+      ? '这句你如果还没回，就按人格正常接住；如果已经回过了，就随口接一句或输出 [SILENT]。1-2 句，别长篇、别客服腔。'
+      : '这条没有 @ 你，但明显是在问你。正常回答，1-2 句，别长篇、别客服腔。\n不想接就只输出 [SILENT]。';
   const body = [
     intro,
     ...(before.length > 0 ? ['', '前几句（仅作语境，不必逐条回应）：', ...before] : []),
