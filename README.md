@@ -82,7 +82,7 @@ onebot:
 
 - `selfId` 留空时，插件会在启动后自动向 OneBot 读取机器人 QQ 号。
 - `accessToken` 与 OneBot 实现里配置的 token 保持一致；没配置就留空。
-- Windows 桌面版可在设置面板一键下载/启动/停止 NapCat；其他平台请自行部署 OneBot 实现。
+- Windows 桌面版可在设置面板一键下载/启动/停止 NapCat；其他平台请自行部署 OneBot 实现。保存过 QQ 路径后，面板启动 NapCat 会在后台运行、不再弹出终端窗口（首次启动仍需窗口选择 QQ 路径）。
 - 普通 QQ 账号能收到多少消息，取决于 OneBot 实现、账号权限与风控策略；群聊未 @ 消息能否入档/触发主动发言也取决于此。
 
 ### 2. 会话（session）

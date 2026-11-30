@@ -790,16 +790,28 @@ export class NapcatManager {
   /**
    * detached 启动 launcher.bat。
    * QCE 版 NapCat 必须管理员权限才能注入 QQ —— 非管理员时用 PowerShell
-   * Start-Process -Verb RunAs 提权，通过 -PassThru拿回子进程 pid 落盘。
+   * Start-Process -Verb RunAs 提权，通过 -PassThru 拿回子进程 pid 落盘。
    * 日志追加到 napcat.log，pid 落盘。
+   *
+   * 无窗口启动：NapCat 的 QQ 路径一旦写进 config/qq_path.txt，launcher 就不再
+   * 需要交互选择；此时用 windowsHide / -WindowStyle Hidden 把控制台藏起来，
+   * 避免桌面上一直挂着一个终端。首次启动（还没保存 QQ 路径）仍保留窗口，
+   * 否则用户看不到文件选择 / 提示。
    */
   private spawnLauncher(launcher: string): void {
     mkdirSync(this.installDir, { recursive: true });
     const logPath = join(this.installDir, 'napcat.log');
     rmSync(this.pidPath, { force: true });
 
+    // launcher 同目录的 config/qq_path.txt 存在 = 已能自动定位 QQ，无需交互
+    const qqPathConfig = join(dirname(launcher), 'config', 'qq_path.txt');
+    const hideWindow = existsSync(qqPathConfig);
+    if (!hideWindow) {
+      this.logger.info('im-qqbot: NapCat 首次启动（未保存 QQ 路径），保留窗口以便选择');
+    }
+
     if (this.isAdmin()) {
-      // 宿主已是管理员 —— 直接 spawn，日志重定向到文件
+      // 宿主已是管理员 —— 直接 spawn，日志重定向到文件；无需交互时隐藏窗口
       const logFd = openSync(logPath, 'a');
       let child;
       try {
@@ -807,7 +819,7 @@ export class NapcatManager {
           cwd: dirname(launcher),
           detached: true,
           stdio: ['ignore', logFd, logFd],
-          windowsHide: false,
+          windowsHide: hideWindow,
         });
       } finally {
         closeSync(logFd);
@@ -816,17 +828,16 @@ export class NapcatManager {
       if (typeof child.pid === 'number') writeFileSync(this.pidPath, String(child.pid), 'utf8');
     } else {
       // 宿主非管理员 —— PowerShell Start-Process -Verb RunAs 提权启动。
+      // 用 cmd.exe 包一层：已保存 QQ 路径时加 -WindowStyle Hidden，终端不再弹出；
+      // 未保存时保持可见，让用户能完成首次选择。
       // 使用 -PassThru 拿回新 cmd 的 pid 落盘。
-      // 注：曾尝试用 ProcessStartInfo + WindowStyle=Hidden 隐藏 cmd 窗口，
-      // 但 launcher.bat 内含 PowerShell 命令（如 find-qq.ps1）在 Hidden 模式
-      // 下会静默失败导致 NapCatWinBootMain 秒退。这里保留可见窗口，接受
-      // 用户手动关窗口的场景 —— 插件面板点"停止/启动"可控。
       const escapedLauncher = launcher.replace(/'/g, "''");
       const escapedDir = dirname(launcher).replace(/'/g, "''");
       const ps =
-        `$p = Start-Process -FilePath '${escapedLauncher}' ` +
+        `$p = Start-Process -FilePath 'cmd.exe' ` +
+        `-ArgumentList '/c', '"${escapedLauncher}"' ` +
         `-WorkingDirectory '${escapedDir}' ` +
-        `-Verb RunAs -PassThru; ` +
+        `-Verb RunAs${hideWindow ? ' -WindowStyle Hidden' : ''} -PassThru; ` +
         `$p.Id`;
       const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], {
         encoding: 'utf8',
@@ -836,7 +847,11 @@ export class NapcatManager {
       if (!Number.isNaN(pid) && pid > 0) {
         writeFileSync(this.pidPath, String(pid), 'utf8');
       }
-      writeFileSync(logPath, `[${new Date().toISOString()}] spawnLauncher elevated pid=${pid}\n`, { flag: 'a' });
+      writeFileSync(
+        logPath,
+        `[${new Date().toISOString()}] spawnLauncher elevated pid=${pid} hidden=${hideWindow}\n`,
+        { flag: 'a' },
+      );
     }
   }
 
