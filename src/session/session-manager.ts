@@ -33,6 +33,7 @@ import {
   DEFAULT_TOOL_ALLOWLIST,
   STICKER_TOOL_NAMES,
   CONTROL_TOOL_NAME,
+  CONFIG_TOOL_NAME,
   CURRENT_PERSONA_TOOL_NAME,
 } from '../shared/tool-catalog.ts';
 import type { ModelRoute, ModelEntry } from '../model/types.ts';
@@ -518,6 +519,9 @@ export class SessionManager {
     // 管理工具属于「机器人自身设置入口」：人格写 tools:[] 也不能把它关掉，
     // 否则主人一旦切到封闭人格就再也换不回来了
     if (!whitelist.includes(CONTROL_TOOL_NAME)) whitelist.push(CONTROL_TOOL_NAME);
+    // 配置管理同属「机器人自身设置入口」：人格写 tools:[] 也不能关掉，
+    // 否则主人改坏人格后无法再通过聊天把配置改回来
+    if (!whitelist.includes(CONFIG_TOOL_NAME)) whitelist.push(CONFIG_TOOL_NAME);
     // 取当前人格同理：每轮回复前都要调用，不能被人格白名单关掉
     if (!whitelist.includes(CURRENT_PERSONA_TOOL_NAME)) whitelist.push(CURRENT_PERSONA_TOOL_NAME);
     return { whitelist, blocked };

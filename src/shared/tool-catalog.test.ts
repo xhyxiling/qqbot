@@ -62,6 +62,7 @@ describe('DEFAULT_TOOL_ALLOWLIST', () => {
     expect(DEFAULT_TOOL_ALLOWLIST).toEqual([
       ...catalogToolNames(),
       'qqbot_control',
+      'qqbot_config',
       'qqbot_current_persona',
       'ask_user_question',
       'web_search',

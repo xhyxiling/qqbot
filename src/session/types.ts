@@ -158,14 +158,19 @@ export interface SessionRecord {
     dispose?: () => void;
   };
   /**
-   * 模型通过 qqbot_control 请求、需要等本轮结束才执行的会话操作。
+   * 模型通过 qqbot_control / qqbot_config 请求、需要等本轮结束才执行的操作。
    *
-   * new/compact 在 agent 运行期间执行会打断当前轮，因此先打标记，
-   * 由出站侧在 turn/end 之后执行并清理。
+   * new/compact 在 agent 运行期间执行会打断当前轮；config 写入会触发
+   * HMR 重载并取消当前 agent——三者都先打标记，由出站侧在 turn/end
+   * 之后执行并清理。
    */
   pendingControl?: {
-    action: 'new' | 'compact';
+    action: 'new' | 'compact' | 'config';
     at: number;
+    /** action=config：要合并进 profile 配置的顶层键补丁 */
+    configPatch?: Record<string, unknown>;
+    /** action=config：写失败时回执用的变更描述（如 "vision.model"） */
+    configLabel?: string;
   };
 }
 

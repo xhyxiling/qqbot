@@ -19,6 +19,7 @@ import { registerTextTools } from '../features/text-tools.ts';
 import { registerCurrentPersonaTool } from '../features/persona-tool.ts';
 import { registerPersonSummaryTool } from '../features/persona-summary.ts';
 import { registerControlTool } from '../features/control-tool.ts';
+import { registerConfigTool } from '../features/config-tool.ts';
 import { registerSendFileTool } from '../media/send-file-tool.ts';
 import { DeliverablesDeliverer } from '../transport/deliverables.ts';
 import { createVoiceSpeaker } from '../voice/voice-reply.ts';
@@ -155,6 +156,9 @@ export async function bootstrapCommon(deps: GatewayCommonDeps): Promise<void> {
 
   // ── 管理工具（qqbot_control：主人用自然语言改人格/记忆/会话） ──
   registerControlTool(ctx, { manager, config, logger });
+
+  // ── 配置工具（qqbot_config：主人/管理员用自然语言读写插件配置） ──
+  registerConfigTool(ctx, { manager, config, logger });
 
   // ── 附件发送工具注册（qqbot_send_file，发送器见 mediaSender） ──
   registerSendFileTool(ctx, mediaSender, manager, config, logger);
